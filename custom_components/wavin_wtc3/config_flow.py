@@ -80,22 +80,19 @@ class WavinConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
-        return WavinOptionsFlow(config_entry)
+        return WavinOptionsFlow()
 
 
 class WavinOptionsFlow(config_entries.OptionsFlow):
-    """Options flow for Wavin WTC-3."""
+    """Options flow for Wavin WTC-3.
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        # Do not assign to self.config_entry. In newer Home Assistant versions
-        # OptionsFlow exposes config_entry as a read-only property, and assigning
-        # to it makes the options flow fail with HTTP 500 when opened.
-        self._wavin_config_entry = config_entry
+    Home Assistant (2024.11+) provides ``self.config_entry`` automatically;
+    it must not be passed in or assigned manually.
+    """
 
     @property
     def _entry(self) -> config_entries.ConfigEntry:
-        """Return the config entry in a way that is compatible with HA versions."""
-        return getattr(self, "config_entry", None) or self._wavin_config_entry
+        return self.config_entry
 
     async def async_step_init(self, user_input=None):
         if user_input is not None:

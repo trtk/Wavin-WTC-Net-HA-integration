@@ -23,6 +23,10 @@ DEFAULT_ADDRESS_OFFSET = 0
 # The user requested a fixed 30 second polling cycle for every value.
 POLL_INTERVAL_SECONDS = 30
 
+# When the WTC-NET is unreachable, retry after these delays (minutes).
+# After the last step the sequence starts again from the first one.
+RETRY_INTERVALS_MINUTES = (1, 2, 5, 10, 30, 60)
+
 PLATFORMS = ["climate", "switch", "sensor"]
 
 PRESET_COMFORT = "comfort"

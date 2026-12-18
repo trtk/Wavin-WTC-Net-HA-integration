@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import PERCENTAGE, UnitOfTemperature, LIGHT_LUX
+from homeassistant.const import PERCENTAGE, UnitOfIlluminance, UnitOfTemperature
 
 from .const import CONTROL_STATE_TEXT, DOMAIN
 from .entity import WavinEntity
@@ -54,7 +54,7 @@ ZONE_SENSORS = [
     SensorDescription("humidity", "Relatív páratartalom", lambda z: z.humidity, PERCENTAGE, SensorDeviceClass.HUMIDITY),
     SensorDescription("dewpoint", "Harmatpont", lambda z: z.dewpoint, UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE),
     SensorDescription("wheel_offset", "Potméter eltérés", lambda z: z.wheel_offset, UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE),
-    SensorDescription("lux", "Fényerő", lambda z: z.lux, LIGHT_LUX, SensorDeviceClass.ILLUMINANCE),
+    SensorDescription("lux", "Fényerő", lambda z: z.lux, UnitOfIlluminance.LUX, SensorDeviceClass.ILLUMINANCE),
     # The manual only gives this as a value/register, without a decoded meaning table.
     SensorDescription("wheel_position", "Potméter pozíció kód", lambda z: z.wheel_position, None, None, None, "mdi:knob"),
 ]

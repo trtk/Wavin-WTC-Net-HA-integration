@@ -3,14 +3,25 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+import inspect
 import logging
 from typing import Any
 
 from pymodbus.client import AsyncModbusTcpClient
+from pymodbus.exceptions import ModbusException
 
 from .const import *  # noqa: F403
 
 _LOGGER = logging.getLogger(__name__)
+
+# pymodbus resends a request this many times on the same socket before giving
+# up.  WTC-NET rarely recovers on the same socket, so fail fast and let _call
+# reconnect instead.
+PYMODBUS_RETRIES = 1
+# Total attempts per request in _call (first try + reconnect retries).
+COMM_ATTEMPTS = 2
+# Pause after closing a broken connection so the WTC-NET can release it.
+RECONNECT_DELAY_SECONDS = 1.0
 
 
 class WavinWTC3Error(Exception):
@@ -147,6 +158,7 @@ class WavinWTC3Api:
         self.timeout = timeout
         self.address_offset = address_offset
         self._client: AsyncModbusTcpClient | None = None
+        self._unit_kwarg: str | None = None
         self._lock = asyncio.Lock()
 
     def _addr(self, address: int) -> int:
@@ -154,28 +166,88 @@ class WavinWTC3Api:
 
     async def _ensure_client(self) -> AsyncModbusTcpClient:
         if self._client is None:
-            self._client = AsyncModbusTcpClient(self.host, port=self.port, timeout=self.timeout)
+            self._client = AsyncModbusTcpClient(
+                self.host,
+                port=self.port,
+                timeout=self.timeout,
+                retries=PYMODBUS_RETRIES,
+            )
         if not self._client.connected:
-            connected = await self._client.connect()
+            try:
+                connected = await self._client.connect()
+            except (ModbusException, OSError, asyncio.TimeoutError) as err:
+                self._drop_client()
+                raise WavinWTC3Error(f"Nem sikerült csatlakozni: {self.host}:{self.port}: {err}") from err
             if not connected:
+                self._drop_client()
                 raise WavinWTC3Error(f"Nem sikerült csatlakozni: {self.host}:{self.port}")
         return self._client
 
-    async def close(self) -> None:
+    def _drop_client(self) -> None:
+        """Close and forget the TCP connection.
+
+        WTC-NET is a Modbus TCP -> RTU bridge.  After a timeout it can keep
+        a stale session (or deliver a late answer for the old transaction),
+        so the safest recovery is a clean close and a fresh connection.
+        """
         if self._client is not None:
-            self._client.close()
+            try:
+                self._client.close()
+            except Exception:  # noqa: BLE001 - closing must never fail
+                _LOGGER.debug("Error while closing Modbus client", exc_info=True)
             self._client = None
 
-    async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+    async def close(self) -> None:
+        async with self._lock:
+            self._drop_client()
+
+    def _unit_keyword(self, func: Any) -> str:
+        """Return the unit id keyword the installed pymodbus expects.
+
+        pymodbus < 3.10 uses ``slave=``, pymodbus >= 3.10 (Home Assistant
+        2025.x and newer) uses ``device_id=``.
+        """
+        if self._unit_kwarg is None:
+            try:
+                params = inspect.signature(func).parameters
+            except (TypeError, ValueError):
+                params = {}
+            self._unit_kwarg = "slave" if "slave" in params and "device_id" not in params else "device_id"
+        return self._unit_kwarg
+
+    async def _call_once(self, method: str, *args: Any, **kwargs: Any) -> Any:
         client = await self._ensure_client()
         func = getattr(client, method)
-        try:
-            result = await func(*args, slave=self.slave_id, **kwargs)
-        except TypeError:
-            result = await func(*args, device_id=self.slave_id, **kwargs)
-        if hasattr(result, "isError") and result.isError():
-            raise WavinWTC3Error(f"Modbus hiba: {method} {args}: {result}")
-        return result
+        kwargs[self._unit_keyword(func)] = self.slave_id
+        return await func(*args, **kwargs)
+
+    async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        """Execute one Modbus request; reconnect once on a communication error.
+
+        Must be called with ``self._lock`` held.
+        """
+        last_err: Exception | None = None
+        for attempt in range(COMM_ATTEMPTS):
+            try:
+                result = await self._call_once(method, *args, **dict(kwargs))
+            except WavinWTC3Error as err:
+                last_err = err
+            except (ModbusException, OSError, asyncio.TimeoutError) as err:
+                last_err = err
+            else:
+                if hasattr(result, "isError") and result.isError():
+                    raise WavinWTC3Error(f"Modbus hiba: {method} {args}: {result}")
+                return result
+
+            self._drop_client()
+            if attempt + 1 < COMM_ATTEMPTS:
+                _LOGGER.debug(
+                    "Modbus %s %s failed (%s), reconnecting to %s:%s",
+                    method, args, last_err, self.host, self.port,
+                )
+                await asyncio.sleep(RECONNECT_DELAY_SECONDS)
+
+        raise WavinWTC3Error(f"Kommunikációs hiba: {method} {args}: {last_err}") from last_err
 
     async def read_holding(self, start: int, count: int) -> list[int]:
         async with self._lock:

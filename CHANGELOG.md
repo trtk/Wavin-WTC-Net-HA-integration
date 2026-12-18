@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.3] - 2026-12-18
+
+### Fixed
+- Compatibility with pymodbus 3.10+ (bundled with current Home Assistant): the Modbus unit id is now passed as `device_id=` (or `slave=` on older pymodbus, detected automatically) instead of failing with `unexpected keyword argument 'slave'`.
+- Modbus timeouts / connection errors are converted to integration errors, so they appear as a normal "update failed" instead of "Unexpected error".
+- After a communication error the WTC-NET connection is closed and re-opened once (with a 1 s pause) before the request is given up; pymodbus internal resends reduced from 3 to 1.
+- `DataUpdateCoordinator` now receives `config_entry`; options flow uses the HA-provided `config_entry`; `LIGHT_LUX` replaced by `UnitOfIlluminance.LUX`.
+- Changing the integration options now reloads the entry so they take effect immediately.
+
+### Added
+- Retry backoff when the WTC-NET is unreachable: polls are retried after 1, 2, 5, 10, 30 and 60 minutes, then the sequence starts again from 1 minute. As soon as a poll succeeds, the normal 30 second interval is restored.
+- If the gateway is offline when Home Assistant starts, the integration still loads with unavailable entities and follows the same retry schedule (instead of failing setup).
+
+### Unchanged
+- Register map, setpoint enforcement, wheel/potentiometer logic and all entities.
+
 ## [1.0.2] - 2026-09-30
 
 ### Fixed
